@@ -185,7 +185,18 @@ def generate_message(args):
 
 def offer_exists(user_id, title, company, url): conn=db_conn(); row=conn.execute('SELECT 1 FROM offers WHERE user_id=? AND lower(title)=? AND lower(company)=? AND lower(coalesce(url,""))=? LIMIT 1',(user_id,title.strip().lower(),company.strip().lower(),(url or '').strip().lower())).fetchone(); conn.close(); return row is not None
 
+
+
+def is_low_quality_offer(offer):
+    title=(offer.get('title') or '').strip()
+    if not title: return True
+    low=title.lower()
+    if low in {'apply','lever job','greenhouse job'}: return True
+    if re.fullmatch(r'[0-9a-fA-F\- ]{8,}', title): return True
+    return False
+
 def add_offer_record(user_id, offer):
+    if is_low_quality_offer(offer): return None
     if offer_exists(user_id, offer['title'], offer['company'], offer.get('url','')): return None
     conn=db_conn(); conn.execute('INSERT INTO offers (id,user_id,title,company,url,description,location,remote,salary,languages_json,source,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',(offer['id'],user_id,offer['title'],offer['company'],offer['url'],offer['description'],offer['location'],None if offer['remote'] is None else int(bool(offer['remote'])),offer['salary'],json.dumps(offer['languages'], ensure_ascii=False),offer['source'],offer['created_at'])); conn.commit(); conn.close(); append_history(user_id,'add_offer',{'offer_id':offer['id'],'title':offer['title']}); return offer
 
