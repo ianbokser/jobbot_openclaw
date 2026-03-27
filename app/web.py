@@ -19,6 +19,11 @@ def parse_post(handler): return urllib.parse.parse_qs(handler.rfile.read(int(han
 def render(body): return HTML.replace('{body}', body)
 def nav(user): return f'<div class="tabs"><a href="/?user={user}">Dashboard</a><a href="/setup?user={user}">Setup</a><a href="/offers?user={user}">Offers</a><a href="/queue?user={user}">Queue</a><a href="/outputs?user={user}">Outputs</a></div>'
 
+def upload_dir(user):
+    d=user_dir(user)/'uploads'
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
 
 
 def parse_multipart_form(handler):
