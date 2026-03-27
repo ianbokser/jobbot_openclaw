@@ -18,6 +18,7 @@ DEFAULT_TEMPLATES = {'cover-letter.md':"# Carta base\n\nHola {{company}},\n\nMe 
 VALID_REASONS=['salary','remote','seniority','stack','company','interest']
 REVIEW_STATES=['pending','approved','discarded','applied']
 ASSIST_STATES=['draft','ready','sent']
+REAL_OUTCOMES=['interview','rejected_after_apply','offer','ignored']
 
 def now_iso(): return datetime.now(timezone.utc).isoformat().replace('+00:00','Z')
 def log_line(message):
@@ -278,6 +279,34 @@ def assist_apply(args):
     if args.status in ('ready','sent'): conn.execute('UPDATE review_queue SET state=?, updated_at=? WHERE queue_id=? AND user_id=?',('applied',now_iso(),args.queue_id,args.user))
     conn.commit(); conn.close(); record={'ts':now_iso(),'queue_id':args.queue_id,'offer_id':item['offer_id'],'title':item['title'],'company':item['company'],'mode':'assisted','status':args.status,'notes':args.notes or ''}; append_history(args.user,'assist_apply',record); print(json.dumps(record, ensure_ascii=False, indent=2))
 
+def record_outcome(args):
+    offers={o['id']: o for o in get_offers(args.user)}
+    offer=offers.get(args.offer_id)
+    offer or fail('Offer not found')
+    learning=get_learning(args.user)
+    event={'ts':now_iso(),'offer_id':args.offer_id,'outcome':args.outcome,'source':offer.get('source'),'notes':args.notes or ''}
+    learning.setdefault('real_outcomes', []).append(event)
+    source_scores=learning.setdefault('source_scores', {})
+    source=offer.get('source') or 'unknown'
+    source_scores.setdefault(source, {'interview':0,'offer':0,'rejected_after_apply':0,'ignored':0})
+    source_scores[source][args.outcome]=source_scores[source].get(args.outcome,0)+1
+    if args.outcome=='interview':
+        learning['weights']['role_match']=min(3.0, learning['weights']['role_match']+0.05)
+        learning['weights']['skill_match']=min(3.0, learning['weights']['skill_match']+0.05)
+    elif args.outcome=='offer':
+        learning['weights']['role_match']=min(3.0, learning['weights']['role_match']+0.1)
+        learning['weights']['skill_match']=min(3.0, learning['weights']['skill_match']+0.1)
+        learning['weights']['keyword_match']=min(3.0, learning['weights']['keyword_match']+0.08)
+    elif args.outcome=='rejected_after_apply':
+        learning['weights']['keyword_match']=max(0.2, learning['weights']['keyword_match']-0.03)
+    update_user_state(args.user, learning_json=learning)
+    append_history(args.user,'record_outcome',event)
+    print('OK')
+
+def learning_report(args):
+    learning=get_learning(args.user)
+    print(json.dumps({'weights':learning.get('weights',{}),'source_scores':learning.get('source_scores',{}),'real_outcomes':learning.get('real_outcomes',[])}, ensure_ascii=False, indent=2))
+
 def show_history(args): hist=get_history_obj(args.user)['events']; hist=hist[-args.limit:] if args.limit else hist; print(json.dumps({'events':hist}, ensure_ascii=False, indent=2))
 def reset_learning(args): update_user_state(args.user, learning_json=DEFAULT_LEARNING); append_history(args.user,'reset_learning',{}); print('OK')
 def backup_user_data(args): out=backup_user_data_inner(args.user); append_history(args.user,'backup_user_data',{'path':str(out)}); print(str(out))
@@ -311,12 +340,14 @@ def main():
     p=sub.add_parser('tailor-cv'); p.add_argument('--user', required=True); p.add_argument('--offer-id', required=True); p.add_argument('--variant')
     p=sub.add_parser('feedback'); p.add_argument('--user', required=True); p.add_argument('--offer-id', required=True); p.add_argument('--decision', choices=['accepted','rejected'], required=True); p.add_argument('--reason', choices=VALID_REASONS)
     p=sub.add_parser('assist-apply'); p.add_argument('--user', required=True); p.add_argument('--queue-id', required=True); p.add_argument('--status', choices=ASSIST_STATES, required=True); p.add_argument('--notes')
+    p=sub.add_parser('record-outcome'); p.add_argument('--user', required=True); p.add_argument('--offer-id', required=True); p.add_argument('--outcome', choices=REAL_OUTCOMES, required=True); p.add_argument('--notes')
+    p=sub.add_parser('learning-report'); p.add_argument('--user', required=True)
     p=sub.add_parser('show-history'); p.add_argument('--user', required=True); p.add_argument('--limit', type=int)
     p=sub.add_parser('reset-learning'); p.add_argument('--user', required=True)
     p=sub.add_parser('reset-user'); p.add_argument('--user', required=True)
     p=sub.add_parser('backup-user-data'); p.add_argument('--user', required=True)
     p=sub.add_parser('doctor'); p.add_argument('--user', required=True)
     p=sub.add_parser('status'); p.add_argument('--user', required=True)
-    args=ap.parse_args(); {'init-app':init_app,'start-onboarding':start_onboarding,'complete-onboarding':complete_onboarding,'list-users':list_users,'set-profile':set_profile,'import-profile-json':import_profile_json,'import-cv':import_cv,'save-cv-variant':save_cv_variant,'list-templates':list_templates,'set-template':set_template,'generate-message':generate_message,'add-offer':add_offer,'add-source':add_source,'ingest-sources':ingest_sources,'rank-offers':rank_offers,'build-review-queue':build_review_queue,'review-queue':review_queue,'update-review':update_review,'tailor-cv':tailor_cv,'feedback':feedback,'assist-apply':assist_apply,'show-history':show_history,'reset-learning':reset_learning,'reset-user':reset_user,'backup-user-data':backup_user_data,'doctor':doctor,'status':status}[args.cmd](args)
+    args=ap.parse_args(); {'init-app':init_app,'start-onboarding':start_onboarding,'complete-onboarding':complete_onboarding,'list-users':list_users,'set-profile':set_profile,'import-profile-json':import_profile_json,'import-cv':import_cv,'save-cv-variant':save_cv_variant,'list-templates':list_templates,'set-template':set_template,'generate-message':generate_message,'add-offer':add_offer,'add-source':add_source,'ingest-sources':ingest_sources,'rank-offers':rank_offers,'build-review-queue':build_review_queue,'review-queue':review_queue,'update-review':update_review,'tailor-cv':tailor_cv,'feedback':feedback,'assist-apply':assist_apply,'record-outcome':record_outcome,'learning-report':learning_report,'show-history':show_history,'reset-learning':reset_learning,'reset-user':reset_user,'backup-user-data':backup_user_data,'doctor':doctor,'status':status}[args.cmd](args)
 
 if __name__=='__main__': main()
