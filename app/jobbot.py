@@ -135,22 +135,43 @@ def parse_generic_jobs_html(url, html):
     text=re.sub(r'\s+',' ',re.sub('<[^>]+>',' ',html))[:400]
     return [{'id':uuid.uuid4().hex[:10],'title':f'Imported from {url}','company':'web-source','url':url,'description':text,'location':'','remote':None,'salary':None,'languages':[],'source':url,'created_at':now_iso()}]
 
+def extract_location(text):
+    text=(text or '').lower()
+    for loc in ['remote','remoto','argentina','buenos aires','madrid','barcelona','mexico','uruguay']:
+        if loc in text: return loc
+    return ''
+
+def extract_seniority_tokens(text):
+    text=(text or '').lower()
+    hits=[]
+    for s in ['junior','semi senior','semisenior','senior','lead','principal','intern']:
+        if s in text: hits.append(s)
+    return hits
+
+def extract_languages_tokens(text):
+    text=(text or '').lower()
+    hits=[]
+    for s in ['english','inglés','ingles','spanish','español','espanol','portuguese','portugués']:
+        if s in text: hits.append(s)
+    return hits
+
 def parse_greenhouse_jobs(url, html):
     links=re.findall(r'href=["\']([^"\']+/jobs/[^"\']+)["\']', html, re.I)
-    titles=re.findall(r'>([^<>]{3,120})<', html)
     out=[]
-    for i, link in enumerate(links[:20]):
-        title=titles[i] if i < len(titles) else 'Greenhouse Job'
+    for link in links[:20]:
+        raw=link.rstrip('/').split('/')[-1].replace('-', ' ')
+        title=raw.title() or 'Greenhouse Job'
         if link.startswith('/'): link='https://boards.greenhouse.io'+link
-        out.append({'id':uuid.uuid4().hex[:10],'title':title.strip(),'company':'greenhouse','url':link,'description':'Imported from Greenhouse board','location':'','remote':None,'salary':None,'languages':[],'source':url,'created_at':now_iso()})
+        out.append({'id':uuid.uuid4().hex[:10],'title':title.strip(),'company':'greenhouse','url':link,'description':'Imported from Greenhouse board','location':extract_location(raw),'remote':('remote' in raw.lower()),'salary':None,'languages':extract_languages_tokens(raw),'source':url,'created_at':now_iso()})
     return out
 
 def parse_lever_jobs(url, html):
     links=re.findall(r'href=["\']([^"\']+lever.co/[^"\']+)["\']', html, re.I)
     out=[]
     for link in links[:20]:
-        title=link.rstrip('/').split('/')[-1].replace('-', ' ').title()
-        out.append({'id':uuid.uuid4().hex[:10],'title':title,'company':'lever','url':link,'description':'Imported from Lever board','location':'','remote':None,'salary':None,'languages':[],'source':url,'created_at':now_iso()})
+        raw=link.rstrip('/').split('/')[-1].replace('-', ' ')
+        title=raw.title()
+        out.append({'id':uuid.uuid4().hex[:10],'title':title,'company':'lever','url':link,'description':'Imported from Lever board','location':extract_location(raw),'remote':('remote' in raw.lower()),'salary':None,'languages':extract_languages_tokens(raw),'source':url,'created_at':now_iso()})
     return out
 
 def ingest_rss(user_id, source):
@@ -158,7 +179,9 @@ def ingest_rss(user_id, source):
     for item in items[:20]:
         title=(item.findtext('title') or '').strip(); link=(item.findtext('link') or '').strip(); description=(item.findtext('description') or '').strip()
         if not title: continue
-        saved=add_offer_record(user_id, {'id':uuid.uuid4().hex[:10],'title':title,'company':source.get('label','rss'),'url':link,'description':re.sub('<[^>]+>',' ',description),'location':'','remote':None,'salary':None,'languages':[],'source':source['url'],'created_at':now_iso()})
+        clean_desc=re.sub('<[^>]+>',' ',description)
+        combined=(title+' '+clean_desc)
+        saved=add_offer_record(user_id, {'id':uuid.uuid4().hex[:10],'title':title,'company':source.get('label','rss'),'url':link,'description':clean_desc,'location':extract_location(combined),'remote':('remote' in combined.lower() or 'remoto' in combined.lower()),'salary':None,'languages':extract_languages_tokens(combined),'source':source['url'],'created_at':now_iso()})
         if saved: added.append(saved)
     return added
 
