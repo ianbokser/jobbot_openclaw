@@ -1,0 +1,16 @@
+{
+  "weights": {
+    "role_match": 1.08,
+    "skill_match": 1.08,
+    "keyword_match": 1.04,
+    "location_match": 0.5,
+    "seniority_match": 0.8
+  },
+  "history": [
+    {
+      "ts": "2026-03-27T16:57:25.303260Z",
+      "offer_id": "ef76366fe0",
+      "decision": "accepted"
+    }
+  ]
+}

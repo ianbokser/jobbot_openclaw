@@ -1,0 +1,8 @@
+{
+  "name": "Nombre",
+  "email": "mail@example.com",
+  "target_roles": ["backend", "python", "data"],
+  "skills": ["python", "sql", "docker", "api"],
+  "seniority": "junior",
+  "languages": ["es", "en"]
+}

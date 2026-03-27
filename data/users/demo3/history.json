@@ -1,0 +1,73 @@
+{
+  "events": [
+    {
+      "ts": "2026-03-27T17:28:24.722277Z",
+      "type": "start_onboarding",
+      "payload": {}
+    },
+    {
+      "ts": "2026-03-27T17:28:24.818568Z",
+      "type": "import_profile_json",
+      "payload": {
+        "file": "/tmp/profile-demo3.json"
+      }
+    },
+    {
+      "ts": "2026-03-27T17:28:24.911054Z",
+      "type": "import_cv",
+      "payload": {
+        "file": "/tmp/cv-ana.md"
+      }
+    },
+    {
+      "ts": "2026-03-27T17:28:25.001749Z",
+      "type": "add_offer",
+      "payload": {
+        "offer_id": "452fbc753e",
+        "title": "Backend Developer"
+      }
+    },
+    {
+      "ts": "2026-03-27T17:28:25.214787Z",
+      "type": "generate_message",
+      "payload": {
+        "template": "message.md",
+        "offer_id": "452fbc753e",
+        "file": "/jobbot/data/users/demo3/generated-message-md-452fbc753e.md"
+      }
+    },
+    {
+      "ts": "2026-03-27T17:28:25.305826Z",
+      "type": "complete_onboarding",
+      "payload": {}
+    },
+    {
+      "ts": "2026-03-27T17:29:57.766900Z",
+      "type": "build_review_queue",
+      "payload": {
+        "count": 1
+      }
+    },
+    {
+      "ts": "2026-03-27T17:29:57.885897Z",
+      "type": "assist_apply",
+      "payload": {
+        "ts": "2026-03-27T17:29:57.883508Z",
+        "queue_id": "6a9b852f",
+        "offer_id": "452fbc753e",
+        "title": "Backend Developer",
+        "company": "Gamma",
+        "mode": "assisted",
+        "status": "ready",
+        "notes": "CV y mensaje preparados para revisión"
+      }
+    },
+    {
+      "ts": "2026-03-27T17:46:50.493353Z",
+      "type": "backup_user_data",
+      "payload": {
+        "path": "/jobbot/backups/demo3-20260327T174650.492138Z"
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+[Unit]
+Description=JobBot Web
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/jobbot/app
+EnvironmentFile=-/jobbot/config/jobbot.env
+ExecStart=/usr/bin/env bash /jobbot/scripts/run-web.sh
+Restart=always
+RestartSec=3
+User=root
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

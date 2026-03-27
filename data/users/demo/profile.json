@@ -1,0 +1,25 @@
+{
+  "name": "Demo",
+  "email": "demo@example.com",
+  "target_roles": [
+    "backend",
+    "python"
+  ],
+  "skills": [
+    "python",
+    "sql",
+    "docker",
+    "api"
+  ],
+  "seniority": "junior",
+  "languages": [
+    "es",
+    "en"
+  ],
+  "preferences": {
+    "remote": true,
+    "locations": [],
+    "salary": null,
+    "exclude_keywords": []
+  }
+}

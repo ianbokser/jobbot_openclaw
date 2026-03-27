@@ -1,0 +1,9 @@
+{
+  "completed": true,
+  "steps": [
+    "create_profile",
+    "import_cv",
+    "review_templates",
+    "add_sources"
+  ]
+}

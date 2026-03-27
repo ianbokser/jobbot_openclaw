@@ -1,0 +1,15 @@
+{
+  "name": "",
+  "email": "",
+  "target_roles": [],
+  "skills": [],
+  "seniority": "",
+  "languages": [],
+  "base_cv_variants": {},
+  "preferences": {
+    "remote": true,
+    "locations": [],
+    "salary": null,
+    "exclude_keywords": []
+  }
+}

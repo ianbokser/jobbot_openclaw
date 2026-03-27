@@ -1,0 +1,14 @@
+{
+  "applications": [
+    {
+      "ts": "2026-03-27T17:29:57.883508Z",
+      "queue_id": "6a9b852f",
+      "offer_id": "452fbc753e",
+      "title": "Backend Developer",
+      "company": "Gamma",
+      "mode": "assisted",
+      "status": "ready",
+      "notes": "CV y mensaje preparados para revisión"
+    }
+  ]
+}

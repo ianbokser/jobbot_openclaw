@@ -1,0 +1,27 @@
+{
+  "events": [
+    {
+      "ts": "2026-03-27T17:25:01.712332Z",
+      "type": "add_offer",
+      "payload": {
+        "offer_id": "616ddf58a3",
+        "title": "Data Analyst Junior"
+      }
+    },
+    {
+      "ts": "2026-03-27T17:25:01.802680Z",
+      "type": "build_review_queue",
+      "payload": {
+        "count": 2
+      }
+    },
+    {
+      "ts": "2026-03-27T17:25:01.916188Z",
+      "type": "update_review",
+      "payload": {
+        "queue_id": "74649943",
+        "state": "approved"
+      }
+    }
+  ]
+}
