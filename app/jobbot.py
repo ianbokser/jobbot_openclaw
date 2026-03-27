@@ -241,9 +241,31 @@ def review_queue(args): print(json.dumps({'items':get_review_queue(args.user)}, 
 def update_review(args): conn=db_conn(); cur=conn.execute('UPDATE review_queue SET state=?, updated_at=? WHERE queue_id=? AND user_id=?',(args.state,now_iso(),args.queue_id,args.user)); conn.commit(); conn.close(); cur.rowcount or fail('Queue item not found'); append_history(args.user,'update_review',{'queue_id':args.queue_id,'state':args.state}); print('OK')
 
 def tailor_cv(args):
-    offer=next((o for o in get_offers(args.user) if o['id']==args.offer_id), None); offer or fail('Offer not found'); profile=get_profile(args.user); variant=args.variant or infer_variant(profile, offer); source_cv=cv_path(args.user); 
+    offer=next((o for o in get_offers(args.user) if o['id']==args.offer_id), None); offer or fail('Offer not found'); profile=get_profile(args.user); variant=args.variant or infer_variant(profile, offer); source_cv=cv_path(args.user)
     if variant and variant in profile.get('base_cv_variants', {}): source_cv=Path(profile['base_cv_variants'][variant])
-    cv=source_cv.read_text(encoding='utf-8') if source_cv.exists() else ''; matched_skills=[s for s in profile['skills'] if s.lower() in offer['description'].lower() or s.lower() in offer['title'].lower()]; missing_keywords=[w for w in sorted(set(tokenize(offer['description']))-set(tokenize(cv))) if len(w)>3][:20]; tailored=f"# CV adaptado\n\n## Objetivo\nAplicación orientada a: {offer['title']} en {offer['company']}\n\n## Variante base usada\n{variant or 'general'}\n\n## Skills a resaltar\n"+'\n'.join(f"- {s}" for s in matched_skills[:15])+"\n\n## Posibles keywords faltantes\n"+'\n'.join(f"- {k}" for k in missing_keywords[:15])+f"\n\n## CV base\n\n{cv}\n"; out=user_dir(args.user)/f'tailored-{args.offer_id}.md'; out.write_text(tailored, encoding='utf-8'); append_history(args.user,'tailor_cv',{'offer_id':args.offer_id,'file':str(out)}); print(str(out))
+    cv=source_cv.read_text(encoding='utf-8') if source_cv.exists() else ''
+    matched_skills=[s for s in profile['skills'] if s.lower() in offer['description'].lower() or s.lower() in offer['title'].lower()]
+    offer_tokens=tokenize(offer['description']+' '+offer['title'])
+    cv_tokens=tokenize(cv)
+    missing_keywords=[w for w in sorted(set(offer_tokens)-set(cv_tokens)) if len(w)>3][:20]
+    strongest_keywords=[w for w in sorted(set(offer_tokens)) if w in cv_tokens and len(w)>3][:12]
+    summary_lines=[]
+    if matched_skills:
+        summary_lines.append(f"Perfil orientado a {offer['title']} con experiencia relevante en {', '.join(matched_skills[:6])}.")
+    else:
+        summary_lines.append(f"Perfil orientado a {offer['title']} con foco en adaptación al stack y responsabilidades del puesto.")
+    if profile.get('seniority'):
+        summary_lines.append(f"Nivel declarado: {profile['seniority']}.")
+    gap_lines=[]
+    for kw in missing_keywords[:8]:
+        gap_lines.append(f"- Revisar si puedes reflejar experiencia real con: {kw}")
+    reordered_bullets=[]
+    for skill in matched_skills[:8]:
+        reordered_bullets.append(f"- Destacar experiencia comprobable en {skill}")
+    if not reordered_bullets:
+        reordered_bullets.append('- Reordenar experiencia y proyectos según las responsabilidades del puesto')
+    tailored=f"# CV adaptado\n\n## Objetivo\nAplicación orientada a: {offer['title']} en {offer['company']}\n\n## Variante base usada\n{variant or 'general'}\n\n## Resumen profesional sugerido\n"+'\n'.join(f"- {x}" for x in summary_lines)+"\n\n## Skills a resaltar\n"+'\n'.join(f"- {s}" for s in matched_skills[:15])+"\n\n## Bullets / focos a priorizar\n"+'\n'.join(reordered_bullets)+"\n\n## Keywords ya cubiertas\n"+'\n'.join(f"- {k}" for k in strongest_keywords)+"\n\n## Posibles gaps o keywords faltantes\n"+'\n'.join(gap_lines)+f"\n\n## CV base\n\n{cv}\n"
+    out=user_dir(args.user)/f'tailored-{args.offer_id}.md'; out.write_text(tailored, encoding='utf-8'); append_history(args.user,'tailor_cv',{'offer_id':args.offer_id,'file':str(out),'variant':variant or 'general'}); print(str(out))
 
 def feedback(args):
     learning=get_learning(args.user); event={'ts':now_iso(),'offer_id':args.offer_id,'decision':args.decision,'reason':args.reason}; learning['history'].append(event); base_delta=0.08 if args.decision=='accepted' else -0.05; learning['weights']['role_match']=max(0.2, learning['weights']['role_match']+base_delta); learning['weights']['skill_match']=max(0.2, learning['weights']['skill_match']+base_delta); learning['weights']['keyword_match']=max(0.2, learning['weights']['keyword_match']+base_delta/2)
