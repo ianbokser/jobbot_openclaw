@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, json, os, re, sqlite3, sys, uuid, urllib.request, xml.etree.ElementTree as ET
+import argparse, json, re, sqlite3, sys, uuid, urllib.request, xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -10,95 +10,78 @@ TEMPLATES = BASE / 'templates'
 LOGS = BASE / 'logs'
 BACKUPS = BASE / 'backups'
 DB_PATH = DATA / 'jobbot.db'
-USERS.mkdir(parents=True, exist_ok=True)
-TEMPLATES.mkdir(parents=True, exist_ok=True)
-LOGS.mkdir(parents=True, exist_ok=True)
-BACKUPS.mkdir(parents=True, exist_ok=True)
-DATA.mkdir(parents=True, exist_ok=True)
+for p in [DATA, USERS, TEMPLATES, LOGS, BACKUPS]: p.mkdir(parents=True, exist_ok=True)
 
-DEFAULT_PROFILE = {
-    'name': '', 'email': '', 'target_roles': [], 'skills': [], 'seniority': '', 'languages': [], 'base_cv_variants': {},
-    'preferences': {'remote': True, 'locations': [], 'salary': None, 'exclude_keywords': []}
-}
-DEFAULT_LEARNING = {
-    'weights': {'role_match': 1.0,'skill_match': 1.0,'keyword_match': 1.0,'location_match': 0.5,'seniority_match': 0.8,'language_match': 0.6,'remote_match': 0.7},
-    'reason_adjustments': {'salary': {'location_match': -0.02},'remote': {'remote_match': 0.08},'seniority': {'seniority_match': 0.08},'stack': {'skill_match': 0.08, 'keyword_match': 0.05},'company': {'role_match': 0.02},'interest': {'role_match': 0.06}},
-    'history': []
-}
-DEFAULT_TEMPLATES = {
-    'cover-letter.md': "# Carta base\n\nHola {{company}},\n\nMe interesa la posición de {{title}}.\n\nCreo que mi experiencia en {{skills}} puede aportar valor.\n\nSaludos,\n{{name}}\n",
-    'message.md': "Hola {{company}}, vi la vacante de {{title}} y me interesa. Tengo experiencia en {{skills}}.\n",
-    'answers.md': "# Respuestas base\n\n## ¿Por qué te interesa este rol?\nPorque encaja con mi experiencia y objetivos.\n"
-}
-VALID_REASONS = ['salary', 'remote', 'seniority', 'stack', 'company', 'interest']
-REVIEW_STATES = ['pending', 'approved', 'discarded', 'applied']
-ASSIST_STATES = ['draft', 'ready', 'sent']
-
+DEFAULT_PROFILE = {'name':'','email':'','target_roles':[],'skills':[],'seniority':'','languages':[],'base_cv_variants':{},'preferences':{'remote':True,'locations':[],'salary':None,'exclude_keywords':[]}}
+DEFAULT_LEARNING = {'weights':{'role_match':1.0,'skill_match':1.0,'keyword_match':1.0,'location_match':0.5,'seniority_match':0.8,'language_match':0.6,'remote_match':0.7},'reason_adjustments':{'salary':{'location_match':-0.02},'remote':{'remote_match':0.08},'seniority':{'seniority_match':0.08},'stack':{'skill_match':0.08,'keyword_match':0.05},'company':{'role_match':0.02},'interest':{'role_match':0.06}},'history':[]}
+DEFAULT_TEMPLATES = {'cover-letter.md':"# Carta base\n\nHola {{company}},\n\nMe interesa la posición de {{title}}.\n\nCreo que mi experiencia en {{skills}} puede aportar valor.\n\nSaludos,\n{{name}}\n",'message.md':"Hola {{company}}, vi la vacante de {{title}} y me interesa. Tengo experiencia en {{skills}}.\n",'answers.md':"# Respuestas base\n\n## ¿Por qué te interesa este rol?\nPorque encaja con mi experiencia y objetivos.\n"}
+VALID_REASONS=['salary','remote','seniority','stack','company','interest']
+REVIEW_STATES=['pending','approved','discarded','applied']
+ASSIST_STATES=['draft','ready','sent']
 
 def now_iso(): return datetime.now(timezone.utc).isoformat().replace('+00:00','Z')
 def log_line(message):
-    with (LOGS / 'jobbot.log').open('a', encoding='utf-8') as f: f.write(f'[{now_iso()}] {message}\n')
+    with (LOGS/'jobbot.log').open('a', encoding='utf-8') as f: f.write(f'[{now_iso()}] {message}\n')
 def fail(message, code=1): log_line(f'ERROR {message}'); print(message, file=sys.stderr); raise SystemExit(code)
-def user_dir(user_id): p = USERS / user_id; p.mkdir(parents=True, exist_ok=True); return p
-
+def user_dir(user_id): p=USERS/user_id; p.mkdir(parents=True, exist_ok=True); return p
+def cv_path(user_id): return user_dir(user_id)/'cv-base.md'
 def ensure_global_templates():
     for name, content in DEFAULT_TEMPLATES.items():
-        p = TEMPLATES / name
+        p=TEMPLATES/name
         if not p.exists(): p.write_text(content, encoding='utf-8')
-
-def profile_path(user_id): return user_dir(user_id) / 'profile.json'
-def learning_path(user_id): return user_dir(user_id) / 'learning.json'
-def review_queue_path(user_id): return user_dir(user_id) / 'review_queue.json'
-def sources_path(user_id): return user_dir(user_id) / 'sources.json'
-def history_path(user_id): return user_dir(user_id) / 'history.json'
-def onboarding_path(user_id): return user_dir(user_id) / 'onboarding.json'
-def templates_path(user_id): return user_dir(user_id) / 'templates.json'
-def cv_path(user_id): return user_dir(user_id) / 'cv-base.md'
-
-def db_conn():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+def db_conn(): conn=sqlite3.connect(DB_PATH); conn.row_factory=sqlite3.Row; return conn
 
 def init_db():
-    conn = db_conn(); c = conn.cursor()
+    conn=db_conn(); c=conn.cursor()
     c.execute('CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, created_at TEXT NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS user_state (user_id TEXT PRIMARY KEY, profile_json TEXT NOT NULL, learning_json TEXT NOT NULL, onboarding_json TEXT NOT NULL, templates_json TEXT NOT NULL, history_json TEXT NOT NULL, sources_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS offers (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, company TEXT NOT NULL, url TEXT, description TEXT, location TEXT, remote INTEGER, salary TEXT, languages_json TEXT, source TEXT, created_at TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS applications (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, offer_id TEXT, queue_id TEXT, title TEXT, company TEXT, mode TEXT, status TEXT, notes TEXT, created_at TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS review_queue (queue_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, offer_id TEXT NOT NULL, title TEXT, company TEXT, score REAL, why_json TEXT, state TEXT, created_at TEXT NOT NULL, updated_at TEXT)')
     conn.commit(); conn.close()
 
-def ensure_user(user_id):
-    init_db(); ensure_global_templates(); u = user_dir(user_id)
-    files = {'profile.json': DEFAULT_PROFILE,'learning.json': DEFAULT_LEARNING,'sources.json': {'sources': []},'history.json': {'events': []},'onboarding.json': {'completed': False, 'steps': []},'templates.json': {'templates': {}}}
-    for name, data in files.items():
-        p = u / name
-        if not p.exists(): p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-    conn = db_conn(); conn.execute('INSERT OR IGNORE INTO users (id, created_at) VALUES (?,?)', (user_id, now_iso())); conn.commit(); conn.close()
+def migrate_user_json_to_db(user_id):
+    conn=db_conn(); row=conn.execute('SELECT 1 FROM user_state WHERE user_id=?',(user_id,)).fetchone()
+    if row: conn.close(); return
+    ud=user_dir(user_id)
+    def r(name, default):
+        p=ud/name
+        if p.exists(): return json.loads(p.read_text(encoding='utf-8'))
+        return default
+    conn.execute('INSERT OR REPLACE INTO user_state (user_id,profile_json,learning_json,onboarding_json,templates_json,history_json,sources_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)', (user_id,json.dumps(r('profile.json',DEFAULT_PROFILE), ensure_ascii=False),json.dumps(r('learning.json',DEFAULT_LEARNING), ensure_ascii=False),json.dumps(r('onboarding.json',{'completed':False,'steps':[]}), ensure_ascii=False),json.dumps(r('templates.json',{'templates':{}}), ensure_ascii=False),json.dumps(r('history.json',{'events':[]}), ensure_ascii=False),json.dumps(r('sources.json',{'sources':[]}), ensure_ascii=False),now_iso(),now_iso()))
+    conn.commit(); conn.close()
 
-def load_json(path): return json.loads(path.read_text(encoding='utf-8'))
-def save_json(path, data): path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
-def append_history(user_id, event_type, payload): hist = load_json(history_path(user_id)); hist['events'].append({'ts': now_iso(), 'type': event_type, 'payload': payload}); save_json(history_path(user_id), hist)
+def ensure_user(user_id):
+    init_db(); ensure_global_templates(); user_dir(user_id)
+    conn=db_conn(); conn.execute('INSERT OR IGNORE INTO users (id, created_at) VALUES (?,?)',(user_id,now_iso())); conn.commit(); conn.close(); migrate_user_json_to_db(user_id)
+
+def get_user_state(user_id):
+    ensure_user(user_id); conn=db_conn(); row=conn.execute('SELECT * FROM user_state WHERE user_id=?',(user_id,)).fetchone(); conn.close(); return dict(row)
+
+def update_user_state(user_id, **fields):
+    ensure_user(user_id); current=get_user_state(user_id)
+    for k,v in fields.items(): current[k]=json.dumps(v, ensure_ascii=False) if isinstance(v,(dict,list)) else v
+    current['updated_at']=now_iso(); conn=db_conn(); conn.execute('UPDATE user_state SET profile_json=?, learning_json=?, onboarding_json=?, templates_json=?, history_json=?, sources_json=?, updated_at=? WHERE user_id=?',(current['profile_json'],current['learning_json'],current['onboarding_json'],current['templates_json'],current['history_json'],current['sources_json'],current['updated_at'],user_id)); conn.commit(); conn.close()
+
+def get_profile(user_id): return json.loads(get_user_state(user_id)['profile_json'])
+def get_learning(user_id): return json.loads(get_user_state(user_id)['learning_json'])
+def get_onboarding(user_id): return json.loads(get_user_state(user_id)['onboarding_json'])
+def get_templates(user_id): return json.loads(get_user_state(user_id)['templates_json'])
+def get_history_obj(user_id): return json.loads(get_user_state(user_id)['history_json'])
+def get_sources(user_id): return json.loads(get_user_state(user_id)['sources_json'])
+def append_history(user_id, event_type, payload): hist=get_history_obj(user_id); hist['events'].append({'ts':now_iso(),'type':event_type,'payload':payload}); update_user_state(user_id, history_json=hist)
 def tokenize(text): text=(text or '').lower(); text=re.sub(r'[^a-z0-9áéíóúñ#+./ -]+',' ',text); return [t for t in text.split() if t]
 
 def get_offers(user_id):
-    conn = db_conn(); rows = conn.execute('SELECT * FROM offers WHERE user_id=? ORDER BY created_at DESC', (user_id,)).fetchall(); conn.close()
-    out=[]
-    for r in rows:
-        o=dict(r); o['languages']=json.loads(o.pop('languages_json') or '[]'); o['remote']=None if o['remote'] is None else bool(o['remote']); out.append(o)
+    conn=db_conn(); rows=conn.execute('SELECT * FROM offers WHERE user_id=? ORDER BY created_at DESC',(user_id,)).fetchall(); conn.close(); out=[]
+    for r in rows: d=dict(r); d['languages']=json.loads(d.pop('languages_json') or '[]'); d['remote']=None if d['remote'] is None else bool(d['remote']); out.append(d)
     return out
 
-def get_applications(user_id):
-    conn=db_conn(); rows=conn.execute('SELECT * FROM applications WHERE user_id=? ORDER BY created_at DESC', (user_id,)).fetchall(); conn.close(); return [dict(r) for r in rows]
-
-def get_review_queue(user_id):
-    conn=db_conn(); rows=conn.execute('SELECT * FROM review_queue WHERE user_id=? ORDER BY created_at DESC', (user_id,)).fetchall(); conn.close(); out=[]
-    for r in rows:
-        d=dict(r); d['why']=json.loads(d.pop('why_json') or '[]'); out.append(d)
-    return out
+def get_applications(user_id): conn=db_conn(); rows=conn.execute('SELECT * FROM applications WHERE user_id=? ORDER BY created_at DESC',(user_id,)).fetchall(); conn.close(); return [dict(r) for r in rows]
+def get_review_queue(user_id): conn=db_conn(); rows=conn.execute('SELECT * FROM review_queue WHERE user_id=? ORDER BY created_at DESC',(user_id,)).fetchall(); conn.close(); out=[]; [out.append({**dict(r), 'why':json.loads(dict(r).pop('why_json') or '[]')}) for r in rows]; return out
 
 def set_profile(args):
-    ensure_user(args.user); profile=load_json(profile_path(args.user))
+    profile=get_profile(args.user)
     if args.name is not None: profile['name']=args.name
     if args.email is not None: profile['email']=args.email
     if args.roles: profile['target_roles']=args.roles
@@ -107,76 +90,91 @@ def set_profile(args):
     if args.languages: profile['languages']=args.languages
     if args.locations is not None: profile['preferences']['locations']=args.locations
     if args.remote is not None: profile['preferences']['remote']=args.remote=='true'
-    save_json(profile_path(args.user), profile); append_history(args.user,'set_profile',{'profile_updated':True}); print('OK')
+    update_user_state(args.user, profile_json=profile); append_history(args.user,'set_profile',{'profile_updated':True}); print('OK')
 
-def start_onboarding(args): ensure_user(args.user); data={'completed':False,'steps':['create_profile','import_cv','review_templates','add_sources']}; save_json(onboarding_path(args.user), data); append_history(args.user,'start_onboarding',{}); print(json.dumps(data, ensure_ascii=False, indent=2))
-def complete_onboarding(args): ensure_user(args.user); data=load_json(onboarding_path(args.user)); data['completed']=True; save_json(onboarding_path(args.user), data); append_history(args.user,'complete_onboarding',{}); print('OK')
-def import_cv(args): ensure_user(args.user); src=Path(args.file); src.exists() or fail('CV file not found'); cv_path(args.user).write_text(src.read_text(encoding='utf-8'), encoding='utf-8'); append_history(args.user,'import_cv',{'file':args.file}); print('OK')
-def save_cv_variant(args): ensure_user(args.user); src=Path(args.file); src.exists() or fail('Variant file not found'); profile=load_json(profile_path(args.user)); key=args.variant.strip().lower(); vf=user_dir(args.user)/f'cv-{key}.md'; vf.write_text(src.read_text(encoding='utf-8'), encoding='utf-8'); profile['base_cv_variants'][key]=str(vf); save_json(profile_path(args.user), profile); append_history(args.user,'save_cv_variant',{'variant':key}); print('OK')
-def import_profile_json(args): ensure_user(args.user); src=Path(args.file); src.exists() or fail('Profile file not found'); profile=json.loads(src.read_text(encoding='utf-8')); current=load_json(profile_path(args.user)); current.update(profile); save_json(profile_path(args.user), current); append_history(args.user,'import_profile_json',{'file':args.file}); print('OK')
-def list_users(args): ensure_global_templates(); print(json.dumps({'users':sorted([p.name for p in USERS.iterdir() if p.is_dir()])}, ensure_ascii=False, indent=2))
+def start_onboarding(args): data={'completed':False,'steps':['create_profile','import_cv','review_templates','add_sources']}; update_user_state(args.user, onboarding_json=data); append_history(args.user,'start_onboarding',{}); print(json.dumps(data, ensure_ascii=False, indent=2))
+def complete_onboarding(args): data=get_onboarding(args.user); data['completed']=True; update_user_state(args.user, onboarding_json=data); append_history(args.user,'complete_onboarding',{}); print('OK')
+def import_cv(args): src=Path(args.file); src.exists() or fail('CV file not found'); cv_path(args.user).write_text(src.read_text(encoding='utf-8'), encoding='utf-8'); append_history(args.user,'import_cv',{'file':args.file}); print('OK')
+def save_cv_variant(args): src=Path(args.file); src.exists() or fail('Variant file not found'); profile=get_profile(args.user); key=args.variant.strip().lower(); vf=user_dir(args.user)/f'cv-{key}.md'; vf.write_text(src.read_text(encoding='utf-8'), encoding='utf-8'); profile['base_cv_variants'][key]=str(vf); update_user_state(args.user, profile_json=profile); append_history(args.user,'save_cv_variant',{'variant':key}); print('OK')
+def import_profile_json(args): src=Path(args.file); src.exists() or fail('Profile file not found'); profile=get_profile(args.user); profile.update(json.loads(src.read_text(encoding='utf-8'))); update_user_state(args.user, profile_json=profile); append_history(args.user,'import_profile_json',{'file':args.file}); print('OK')
+def list_users(args): print(json.dumps({'users':sorted([p.name for p in USERS.iterdir() if p.is_dir()])}, ensure_ascii=False, indent=2))
 
 def backup_user_data_inner(user_id):
-    ensure_user(user_id); src=user_dir(user_id); ts=now_iso().replace(':','').replace('-',''); out=BACKUPS/f'{user_id}-{ts}'; out.mkdir(parents=True, exist_ok=True)
-    for child in src.iterdir():
-        if child.is_file(): (out/child.name).write_text(child.read_text(encoding='utf-8'), encoding='utf-8')
+    ensure_user(user_id); out=BACKUPS/f"{user_id}-{now_iso().replace(':','').replace('-','')}"; out.mkdir(parents=True, exist_ok=True)
+    state={'profile':get_profile(user_id),'learning':get_learning(user_id),'onboarding':get_onboarding(user_id),'templates':get_templates(user_id),'history':get_history_obj(user_id),'sources':get_sources(user_id),'offers':get_offers(user_id),'applications':get_applications(user_id),'review_queue':get_review_queue(user_id)}
+    (out/'state.json').write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding='utf-8')
+    if cv_path(user_id).exists(): (out/'cv-base.md').write_text(cv_path(user_id).read_text(encoding='utf-8'), encoding='utf-8')
     return out
 
-def reset_user(args): ensure_user(args.user); backup_user_data_inner(args.user); conn=db_conn(); conn.execute('DELETE FROM offers WHERE user_id=?',(args.user,)); conn.execute('DELETE FROM applications WHERE user_id=?',(args.user,)); conn.execute('DELETE FROM review_queue WHERE user_id=?',(args.user,)); conn.commit(); conn.close(); u=user_dir(args.user); [c.unlink() for c in u.iterdir() if c.is_file()]; ensure_user(args.user); append_history(args.user,'reset_user',{}); print('OK')
-def list_templates(args): ensure_user(args.user); print(json.dumps({'global':sorted([p.name for p in TEMPLATES.iterdir() if p.is_file()]),'user':load_json(templates_path(args.user))['templates']}, ensure_ascii=False, indent=2))
-def set_template(args): ensure_user(args.user); (args.file or args.content) or fail('Need --file or --content'); data=load_json(templates_path(args.user)); content=Path(args.file).read_text(encoding='utf-8') if args.file else args.content; data['templates'][args.name]=content; save_json(templates_path(args.user), data); append_history(args.user,'set_template',{'name':args.name}); print('OK')
+def reset_user(args): backup_user_data_inner(args.user); conn=db_conn(); conn.execute('DELETE FROM offers WHERE user_id=?',(args.user,)); conn.execute('DELETE FROM applications WHERE user_id=?',(args.user,)); conn.execute('DELETE FROM review_queue WHERE user_id=?',(args.user,)); conn.execute('DELETE FROM user_state WHERE user_id=?',(args.user,)); conn.commit(); conn.close(); u=user_dir(args.user); [c.unlink() for c in u.iterdir() if c.is_file()]; ensure_user(args.user); append_history(args.user,'reset_user',{}); print('OK')
+def list_templates(args): print(json.dumps({'global':sorted([p.name for p in TEMPLATES.iterdir() if p.is_file()]),'user':get_templates(args.user).get('templates',{})}, ensure_ascii=False, indent=2))
+def set_template(args): (args.file or args.content) or fail('Need --file or --content'); data=get_templates(args.user); content=Path(args.file).read_text(encoding='utf-8') if args.file else args.content; data['templates'][args.name]=content; update_user_state(args.user, templates_json=data); append_history(args.user,'set_template',{'name':args.name}); print('OK')
 def render_template_text(text, ctx):
     for k,v in ctx.items(): text=text.replace('{{'+k+'}}', str(v))
     return text
 
 def generate_message(args):
-    ensure_user(args.user); offers=get_offers(args.user); offer=next((o for o in offers if o['id']==args.offer_id), None); offer or fail('Offer not found'); profile=load_json(profile_path(args.user)); templates=load_json(templates_path(args.user))['templates']
+    offer=next((o for o in get_offers(args.user) if o['id']==args.offer_id), None); offer or fail('Offer not found'); profile=get_profile(args.user); templates=get_templates(args.user).get('templates',{})
     text=templates.get(args.template)
     if text is None:
-        gp=TEMPLATES/args.template
-        gp.exists() or fail('Template not found')
-        text=gp.read_text(encoding='utf-8')
+        gp=TEMPLATES/args.template; gp.exists() or fail('Template not found'); text=gp.read_text(encoding='utf-8')
     rendered=render_template_text(text, {'name':profile.get('name',''),'company':offer.get('company',''),'title':offer.get('title',''),'skills':', '.join(profile.get('skills',[])[:6])})
     out=user_dir(args.user)/f"generated-{args.template.replace('.','-')}-{args.offer_id}.md"; out.write_text(rendered, encoding='utf-8'); append_history(args.user,'generate_message',{'template':args.template,'offer_id':args.offer_id,'file':str(out)}); print(str(out))
 
-def offer_exists(user_id, title, company, url):
-    conn=db_conn(); row=conn.execute('SELECT 1 FROM offers WHERE user_id=? AND lower(title)=? AND lower(company)=? AND lower(coalesce(url,""))=? LIMIT 1',(user_id,title.strip().lower(),company.strip().lower(),(url or '').strip().lower())).fetchone(); conn.close(); return row is not None
+def offer_exists(user_id, title, company, url): conn=db_conn(); row=conn.execute('SELECT 1 FROM offers WHERE user_id=? AND lower(title)=? AND lower(company)=? AND lower(coalesce(url,""))=? LIMIT 1',(user_id,title.strip().lower(),company.strip().lower(),(url or '').strip().lower())).fetchone(); conn.close(); return row is not None
 
 def add_offer_record(user_id, offer):
     if offer_exists(user_id, offer['title'], offer['company'], offer.get('url','')): return None
     conn=db_conn(); conn.execute('INSERT INTO offers (id,user_id,title,company,url,description,location,remote,salary,languages_json,source,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',(offer['id'],user_id,offer['title'],offer['company'],offer['url'],offer['description'],offer['location'],None if offer['remote'] is None else int(bool(offer['remote'])),offer['salary'],json.dumps(offer['languages'], ensure_ascii=False),offer['source'],offer['created_at'])); conn.commit(); conn.close(); append_history(user_id,'add_offer',{'offer_id':offer['id'],'title':offer['title']}); return offer
 
-def add_offer(args):
-    ensure_user(args.user); offer={'id':uuid.uuid4().hex[:10],'title':args.title,'company':args.company,'url':args.url,'description':args.description,'location':args.location or '','remote':args.remote=='true' if args.remote else None,'salary':args.salary,'languages':args.languages or [],'source':args.source or 'manual','created_at':now_iso()}; saved=add_offer_record(args.user, offer); print(json.dumps({'ok':bool(saved),'offer':saved or offer,'duplicate':saved is None}, ensure_ascii=False, indent=2))
-
-def add_source(args): ensure_user(args.user); data=load_json(sources_path(args.user)); source={'id':uuid.uuid4().hex[:8],'kind':args.kind,'url':args.url,'label':args.label or args.url}; data['sources'].append(source); save_json(sources_path(args.user), data); append_history(args.user,'add_source',source); print(json.dumps(source, ensure_ascii=False, indent=2))
-def fetch_url(url):
-    req=urllib.request.Request(url, headers={'User-Agent':'JobBot/1.0'})
-    with urllib.request.urlopen(req, timeout=20) as r: return r.read().decode('utf-8', errors='replace')
+def add_offer(args): offer={'id':uuid.uuid4().hex[:10],'title':args.title,'company':args.company,'url':args.url,'description':args.description,'location':args.location or '','remote':args.remote=='true' if args.remote else None,'salary':args.salary,'languages':args.languages or [],'source':args.source or 'manual','created_at':now_iso()}; saved=add_offer_record(args.user, offer); print(json.dumps({'ok':bool(saved),'offer':saved or offer,'duplicate':saved is None}, ensure_ascii=False, indent=2))
+def add_source(args): data=get_sources(args.user); source={'id':uuid.uuid4().hex[:8],'kind':args.kind,'url':args.url,'label':args.label or args.url}; data['sources'].append(source); update_user_state(args.user, sources_json=data); append_history(args.user,'add_source',source); print(json.dumps(source, ensure_ascii=False, indent=2))
+def fetch_url(url): req=urllib.request.Request(url, headers={'User-Agent':'JobBot/1.0'}); return urllib.request.urlopen(req, timeout=20).read().decode('utf-8', errors='replace')
 
 def parse_generic_jobs_html(url, html):
-    title = re.sub(r'\s+', ' ', re.sub('<[^>]+>', ' ', html))[:160]
-    return [{'id':uuid.uuid4().hex[:10],'title':f'Imported from {url}','company':'web-source','url':url,'description':title,'location':'','remote':None,'salary':None,'languages':[],'source':url,'created_at':now_iso()}]
+    text=re.sub(r'\s+',' ',re.sub('<[^>]+>',' ',html))[:400]
+    return [{'id':uuid.uuid4().hex[:10],'title':f'Imported from {url}','company':'web-source','url':url,'description':text,'location':'','remote':None,'salary':None,'languages':[],'source':url,'created_at':now_iso()}]
+
+def parse_greenhouse_jobs(url, html):
+    links=re.findall(r'href=["\']([^"\']+/jobs/[^"\']+)["\']', html, re.I)
+    titles=re.findall(r'>([^<>]{3,120})<', html)
+    out=[]
+    for i, link in enumerate(links[:20]):
+        title=titles[i] if i < len(titles) else 'Greenhouse Job'
+        if link.startswith('/'): link='https://boards.greenhouse.io'+link
+        out.append({'id':uuid.uuid4().hex[:10],'title':title.strip(),'company':'greenhouse','url':link,'description':'Imported from Greenhouse board','location':'','remote':None,'salary':None,'languages':[],'source':url,'created_at':now_iso()})
+    return out
+
+def parse_lever_jobs(url, html):
+    links=re.findall(r'href=["\']([^"\']+lever.co/[^"\']+)["\']', html, re.I)
+    out=[]
+    for link in links[:20]:
+        title=link.rstrip('/').split('/')[-1].replace('-', ' ').title()
+        out.append({'id':uuid.uuid4().hex[:10],'title':title,'company':'lever','url':link,'description':'Imported from Lever board','location':'','remote':None,'salary':None,'languages':[],'source':url,'created_at':now_iso()})
+    return out
 
 def ingest_rss(user_id, source):
-    xml_text=fetch_url(source['url']); root=ET.fromstring(xml_text); items=root.findall('.//item'); added=[]
+    root=ET.fromstring(fetch_url(source['url'])); items=root.findall('.//item'); added=[]
     for item in items[:20]:
         title=(item.findtext('title') or '').strip(); link=(item.findtext('link') or '').strip(); description=(item.findtext('description') or '').strip()
         if not title: continue
-        offer={'id':uuid.uuid4().hex[:10],'title':title,'company':source.get('label','rss'),'url':link,'description':re.sub('<[^>]+>',' ',description),'location':'','remote':None,'salary':None,'languages':[],'source':source['url'],'created_at':now_iso()}
-        saved=add_offer_record(user_id, offer)
+        saved=add_offer_record(user_id, {'id':uuid.uuid4().hex[:10],'title':title,'company':source.get('label','rss'),'url':link,'description':re.sub('<[^>]+>',' ',description),'location':'','remote':None,'salary':None,'languages':[],'source':source['url'],'created_at':now_iso()})
         if saved: added.append(saved)
     return added
 
 def ingest_web(user_id, source):
-    html=fetch_url(source['url']); added=[]
-    for offer in parse_generic_jobs_html(source['url'], html)[:10]:
+    html=fetch_url(source['url'])
+    if 'greenhouse.io' in source['url']: offers=parse_greenhouse_jobs(source['url'], html)
+    elif 'lever.co' in source['url']: offers=parse_lever_jobs(source['url'], html)
+    else: offers=parse_generic_jobs_html(source['url'], html)
+    added=[]
+    for offer in offers[:20]:
         saved=add_offer_record(user_id, offer)
         if saved: added.append(saved)
     return added
 
 def ingest_sources(args):
-    ensure_user(args.user); sources=load_json(sources_path(args.user))['sources']; added=[]; errors=[]
+    sources=get_sources(args.user).get('sources',[]); added=[]; errors=[]
     for src in sources:
         try:
             if src['kind']=='rss': added.extend(ingest_rss(args.user, src))
@@ -184,6 +182,9 @@ def ingest_sources(args):
             else: errors.append({'source':src,'error':'unsupported source kind'})
         except Exception as e: errors.append({'source':src,'error':str(e)})
     append_history(args.user,'ingest_sources',{'added':len(added),'errors':len(errors)}); print(json.dumps({'added':len(added),'errors':errors}, ensure_ascii=False, indent=2))
+
+def infer_variant(profile, offer): hay=(offer['title']+' '+offer['description']).lower();
+    
 
 def infer_variant(profile, offer):
     hay=(offer['title']+' '+offer['description']).lower()
@@ -194,7 +195,7 @@ def infer_variant(profile, offer):
     return None
 
 def score_offer(user_id, offer):
-    profile=load_json(profile_path(user_id)); learning=load_json(learning_path(user_id)); weights=learning['weights']; hay=(offer['title']+' '+offer['description']).lower(); role_match=sum(1 for r in profile['target_roles'] if r.lower() in hay); skill_match=sum(1 for s in profile['skills'] if s.lower() in hay); cv_text=cv_path(user_id).read_text(encoding='utf-8') if cv_path(user_id).exists() else ''; keyword_match=len(set(tokenize(offer['description'])) & set(tokenize(cv_text))); location_match=1 if (not profile['preferences']['locations'] or any(l.lower() in offer['location'].lower() for l in profile['preferences']['locations'])) else 0; seniority_match=1 if (not profile['seniority'] or profile['seniority'].lower() in hay) else 0; language_match=sum(1 for l in profile['languages'] if l.lower() in ' '.join(offer.get('languages',[])).lower()); remote_pref=profile['preferences'].get('remote', True); remote_match=1 if (offer.get('remote') is None or offer.get('remote')==remote_pref) else 0; exclude_hits=[x for x in profile['preferences'].get('exclude_keywords',[]) if x.lower() in hay]; penalty=len(exclude_hits)*0.5; score=(role_match*weights['role_match']+skill_match*weights['skill_match']+min(keyword_match/20,1.0)*weights['keyword_match']+location_match*weights['location_match']+seniority_match*weights['seniority_match']+min(language_match,1)*weights['language_match']+remote_match*weights['remote_match']-penalty); reasons=[]
+    profile=get_profile(user_id); learning=get_learning(user_id); weights=learning['weights']; hay=(offer['title']+' '+offer['description']).lower(); role_match=sum(1 for r in profile['target_roles'] if r.lower() in hay); skill_match=sum(1 for s in profile['skills'] if s.lower() in hay); cv_text=cv_path(user_id).read_text(encoding='utf-8') if cv_path(user_id).exists() else ''; keyword_match=len(set(tokenize(offer['description'])) & set(tokenize(cv_text))); location_match=1 if (not profile['preferences']['locations'] or any(l.lower() in offer['location'].lower() for l in profile['preferences']['locations'])) else 0; seniority_match=1 if (not profile['seniority'] or profile['seniority'].lower() in hay) else 0; language_match=sum(1 for l in profile['languages'] if l.lower() in ' '.join(offer.get('languages',[])).lower()); remote_pref=profile['preferences'].get('remote', True); remote_match=1 if (offer.get('remote') is None or offer.get('remote')==remote_pref) else 0; exclude_hits=[x for x in profile['preferences'].get('exclude_keywords',[]) if x.lower() in hay]; penalty=len(exclude_hits)*0.5; score=(role_match*weights['role_match']+skill_match*weights['skill_match']+min(keyword_match/20,1.0)*weights['keyword_match']+location_match*weights['location_match']+seniority_match*weights['seniority_match']+min(language_match,1)*weights['language_match']+remote_match*weights['remote_match']-penalty); reasons=[]
     if role_match: reasons.append('coincide rol')
     if skill_match: reasons.append('coinciden skills')
     if seniority_match: reasons.append('seniority compatible')
@@ -204,57 +205,50 @@ def score_offer(user_id, offer):
     if penalty: reasons.append('penalización por exclude keywords')
     return {'score':round(score,3),'components':{'role_match':role_match,'skill_match':skill_match,'keyword_match':keyword_match,'location_match':location_match,'seniority_match':seniority_match,'language_match':language_match,'remote_match':remote_match,'penalty':penalty},'why':reasons,'suggested_cv_variant':infer_variant(profile, offer)}
 
-def rank_offers(args): ensure_user(args.user); ranked=[{**o, **score_offer(args.user,o)} for o in get_offers(args.user)]; ranked.sort(key=lambda x:x['score'], reverse=True); print(json.dumps({'offers':ranked}, ensure_ascii=False, indent=2))
+def rank_offers(args): ranked=[{**o, **score_offer(args.user,o)} for o in get_offers(args.user)]; ranked.sort(key=lambda x:x['score'], reverse=True); print(json.dumps({'offers':ranked}, ensure_ascii=False, indent=2))
 
 def build_review_queue(args):
-    ensure_user(args.user); ranked=[{**o, **score_offer(args.user,o)} for o in get_offers(args.user)]; ranked.sort(key=lambda x:x['score'], reverse=True); existing={i['offer_id'] for i in get_review_queue(args.user)}; conn=db_conn(); added=0
+    ranked=[{**o, **score_offer(args.user,o)} for o in get_offers(args.user)]; ranked.sort(key=lambda x:x['score'], reverse=True); existing={i['offer_id'] for i in get_review_queue(args.user)}; conn=db_conn(); added=0
     for item in ranked[:args.limit]:
         if item['id'] in existing: continue
         conn.execute('INSERT INTO review_queue (queue_id,user_id,offer_id,title,company,score,why_json,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',(uuid.uuid4().hex[:8],args.user,item['id'],item['title'],item['company'],item['score'],json.dumps(item['why'], ensure_ascii=False),'pending',now_iso(),None)); added+=1
     conn.commit(); conn.close(); append_history(args.user,'build_review_queue',{'added':added,'count':len(get_review_queue(args.user))}); print(json.dumps({'items':get_review_queue(args.user)}, ensure_ascii=False, indent=2))
 
-def review_queue(args): ensure_user(args.user); print(json.dumps({'items':get_review_queue(args.user)}, ensure_ascii=False, indent=2))
-def update_review(args): ensure_user(args.user); conn=db_conn(); cur=conn.execute('UPDATE review_queue SET state=?, updated_at=? WHERE queue_id=? AND user_id=?',(args.state,now_iso(),args.queue_id,args.user)); conn.commit(); conn.close(); cur.rowcount or fail('Queue item not found'); append_history(args.user,'update_review',{'queue_id':args.queue_id,'state':args.state}); print('OK')
+def review_queue(args): print(json.dumps({'items':get_review_queue(args.user)}, ensure_ascii=False, indent=2))
+def update_review(args): conn=db_conn(); cur=conn.execute('UPDATE review_queue SET state=?, updated_at=? WHERE queue_id=? AND user_id=?',(args.state,now_iso(),args.queue_id,args.user)); conn.commit(); conn.close(); cur.rowcount or fail('Queue item not found'); append_history(args.user,'update_review',{'queue_id':args.queue_id,'state':args.state}); print('OK')
 
 def tailor_cv(args):
-    ensure_user(args.user); offers=get_offers(args.user); offer=next((o for o in offers if o['id']==args.offer_id), None); offer or fail('Offer not found'); profile=load_json(profile_path(args.user)); variant=args.variant or infer_variant(profile, offer); source_cv=cv_path(args.user); 
+    offer=next((o for o in get_offers(args.user) if o['id']==args.offer_id), None); offer or fail('Offer not found'); profile=get_profile(args.user); variant=args.variant or infer_variant(profile, offer); source_cv=cv_path(args.user); 
     if variant and variant in profile.get('base_cv_variants', {}): source_cv=Path(profile['base_cv_variants'][variant])
     cv=source_cv.read_text(encoding='utf-8') if source_cv.exists() else ''; matched_skills=[s for s in profile['skills'] if s.lower() in offer['description'].lower() or s.lower() in offer['title'].lower()]; missing_keywords=[w for w in sorted(set(tokenize(offer['description']))-set(tokenize(cv))) if len(w)>3][:20]; tailored=f"# CV adaptado\n\n## Objetivo\nAplicación orientada a: {offer['title']} en {offer['company']}\n\n## Variante base usada\n{variant or 'general'}\n\n## Skills a resaltar\n"+'\n'.join(f"- {s}" for s in matched_skills[:15])+"\n\n## Posibles keywords faltantes\n"+'\n'.join(f"- {k}" for k in missing_keywords[:15])+f"\n\n## CV base\n\n{cv}\n"; out=user_dir(args.user)/f'tailored-{args.offer_id}.md'; out.write_text(tailored, encoding='utf-8'); append_history(args.user,'tailor_cv',{'offer_id':args.offer_id,'file':str(out)}); print(str(out))
 
 def feedback(args):
-    ensure_user(args.user); learning=load_json(learning_path(args.user)); event={'ts':now_iso(),'offer_id':args.offer_id,'decision':args.decision,'reason':args.reason}; learning['history'].append(event); base_delta=0.08 if args.decision=='accepted' else -0.05; learning['weights']['role_match']=max(0.2, learning['weights']['role_match']+base_delta); learning['weights']['skill_match']=max(0.2, learning['weights']['skill_match']+base_delta); learning['weights']['keyword_match']=max(0.2, learning['weights']['keyword_match']+base_delta/2)
+    learning=get_learning(args.user); event={'ts':now_iso(),'offer_id':args.offer_id,'decision':args.decision,'reason':args.reason}; learning['history'].append(event); base_delta=0.08 if args.decision=='accepted' else -0.05; learning['weights']['role_match']=max(0.2, learning['weights']['role_match']+base_delta); learning['weights']['skill_match']=max(0.2, learning['weights']['skill_match']+base_delta); learning['weights']['keyword_match']=max(0.2, learning['weights']['keyword_match']+base_delta/2)
     if args.reason and args.reason in learning['reason_adjustments']:
         for key, delta in learning['reason_adjustments'][args.reason].items(): learning['weights'][key]=max(0.1, learning['weights'][key]+(delta if args.decision=='accepted' else -delta))
-    save_json(learning_path(args.user), learning); conn=db_conn(); conn.execute('INSERT INTO applications (id,user_id,offer_id,queue_id,title,company,mode,status,notes,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',(uuid.uuid4().hex[:10],args.user,args.offer_id,None,None,None,'feedback',args.decision,args.reason or '',now_iso())); conn.commit(); conn.close(); append_history(args.user,'feedback',event); print('OK')
+    update_user_state(args.user, learning_json=learning); conn=db_conn(); conn.execute('INSERT INTO applications (id,user_id,offer_id,queue_id,title,company,mode,status,notes,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',(uuid.uuid4().hex[:10],args.user,args.offer_id,None,None,None,'feedback',args.decision,args.reason or '',now_iso())); conn.commit(); conn.close(); append_history(args.user,'feedback',event); print('OK')
 
 def assist_apply(args):
-    ensure_user(args.user); queue=get_review_queue(args.user); item=next((i for i in queue if i['queue_id']==args.queue_id), None); item or fail('Queue item not found'); conn=db_conn(); conn.execute('INSERT INTO applications (id,user_id,offer_id,queue_id,title,company,mode,status,notes,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',(uuid.uuid4().hex[:10],args.user,item['offer_id'],args.queue_id,item['title'],item['company'],'assisted',args.status,args.notes or '',now_iso()));
+    item=next((i for i in get_review_queue(args.user) if i['queue_id']==args.queue_id), None); item or fail('Queue item not found'); conn=db_conn(); conn.execute('INSERT INTO applications (id,user_id,offer_id,queue_id,title,company,mode,status,notes,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',(uuid.uuid4().hex[:10],args.user,item['offer_id'],args.queue_id,item['title'],item['company'],'assisted',args.status,args.notes or '',now_iso()));
     if args.status in ('ready','sent'): conn.execute('UPDATE review_queue SET state=?, updated_at=? WHERE queue_id=? AND user_id=?',('applied',now_iso(),args.queue_id,args.user))
     conn.commit(); conn.close(); record={'ts':now_iso(),'queue_id':args.queue_id,'offer_id':item['offer_id'],'title':item['title'],'company':item['company'],'mode':'assisted','status':args.status,'notes':args.notes or ''}; append_history(args.user,'assist_apply',record); print(json.dumps(record, ensure_ascii=False, indent=2))
 
-def show_history(args): ensure_user(args.user); hist=load_json(history_path(args.user))['events']; hist=hist[-args.limit:] if args.limit else hist; print(json.dumps({'events':hist}, ensure_ascii=False, indent=2))
-def reset_learning(args): ensure_user(args.user); save_json(learning_path(args.user), DEFAULT_LEARNING); append_history(args.user,'reset_learning',{}); print('OK')
+def show_history(args): hist=get_history_obj(args.user)['events']; hist=hist[-args.limit:] if args.limit else hist; print(json.dumps({'events':hist}, ensure_ascii=False, indent=2))
+def reset_learning(args): update_user_state(args.user, learning_json=DEFAULT_LEARNING); append_history(args.user,'reset_learning',{}); print('OK')
 def backup_user_data(args): out=backup_user_data_inner(args.user); append_history(args.user,'backup_user_data',{'path':str(out)}); print(str(out))
 
 def doctor(args):
-    ensure_user(args.user); problems=[]; required=[profile_path(args.user),learning_path(args.user),sources_path(args.user),history_path(args.user),onboarding_path(args.user),templates_path(args.user)]
-    for p in required:
-        if not p.exists(): problems.append(f'missing:{p.name}')
-    try:
-        for p in required: load_json(p)
-        init_db(); db_conn().close()
-    except Exception as e: problems.append(f'error:{e}')
+    ensure_user(args.user); problems=[]
+    try: init_db(); db_conn().close(); get_profile(args.user); get_learning(args.user); get_onboarding(args.user); get_templates(args.user); get_history_obj(args.user); get_sources(args.user)
+    except Exception as e: problems.append(str(e))
     print(json.dumps({'ok': not problems, 'problems': problems}, ensure_ascii=False, indent=2))
 
-def status(args): ensure_user(args.user); print(json.dumps({'profile':load_json(profile_path(args.user)),'learning':load_json(learning_path(args.user)),'offers':len(get_offers(args.user)),'applications':len(get_applications(args.user)),'review_queue':len(get_review_queue(args.user)),'sources':len(load_json(sources_path(args.user))['sources']),'history_events':len(load_json(history_path(args.user))['events']),'onboarding':load_json(onboarding_path(args.user)),'db':str(DB_PATH)}, ensure_ascii=False, indent=2))
+def status(args): print(json.dumps({'profile':get_profile(args.user),'learning':get_learning(args.user),'offers':len(get_offers(args.user)),'applications':len(get_applications(args.user)),'review_queue':len(get_review_queue(args.user)),'sources':len(get_sources(args.user).get('sources',[])),'history_events':len(get_history_obj(args.user)['events']),'onboarding':get_onboarding(args.user),'db':str(DB_PATH)}, ensure_ascii=False, indent=2))
 def init_app(args): init_db(); ensure_global_templates(); print(str(DB_PATH))
 
 def main():
     ap=argparse.ArgumentParser(); sub=ap.add_subparsers(dest='cmd', required=True)
-    p=sub.add_parser('init-app')
-    p=sub.add_parser('start-onboarding'); p.add_argument('--user', required=True)
-    p=sub.add_parser('complete-onboarding'); p.add_argument('--user', required=True)
-    p=sub.add_parser('list-users')
+    p=sub.add_parser('init-app'); p=sub.add_parser('start-onboarding'); p.add_argument('--user', required=True); p=sub.add_parser('complete-onboarding'); p.add_argument('--user', required=True); p=sub.add_parser('list-users')
     p=sub.add_parser('set-profile'); p.add_argument('--user', required=True); p.add_argument('--name'); p.add_argument('--email'); p.add_argument('--roles', nargs='*'); p.add_argument('--skills', nargs='*'); p.add_argument('--seniority'); p.add_argument('--languages', nargs='*'); p.add_argument('--locations', nargs='*'); p.add_argument('--remote', choices=['true','false'])
     p=sub.add_parser('import-profile-json'); p.add_argument('--user', required=True); p.add_argument('--file', required=True)
     p=sub.add_parser('import-cv'); p.add_argument('--user', required=True); p.add_argument('--file', required=True)
@@ -278,7 +272,6 @@ def main():
     p=sub.add_parser('backup-user-data'); p.add_argument('--user', required=True)
     p=sub.add_parser('doctor'); p.add_argument('--user', required=True)
     p=sub.add_parser('status'); p.add_argument('--user', required=True)
-    args=ap.parse_args()
-    {'init-app':init_app,'start-onboarding':start_onboarding,'complete-onboarding':complete_onboarding,'list-users':list_users,'set-profile':set_profile,'import-profile-json':import_profile_json,'import-cv':import_cv,'save-cv-variant':save_cv_variant,'list-templates':list_templates,'set-template':set_template,'generate-message':generate_message,'add-offer':add_offer,'add-source':add_source,'ingest-sources':ingest_sources,'rank-offers':rank_offers,'build-review-queue':build_review_queue,'review-queue':review_queue,'update-review':update_review,'tailor-cv':tailor_cv,'feedback':feedback,'assist-apply':assist_apply,'show-history':show_history,'reset-learning':reset_learning,'reset-user':reset_user,'backup-user-data':backup_user_data,'doctor':doctor,'status':status}[args.cmd](args)
+    args=ap.parse_args(); {'init-app':init_app,'start-onboarding':start_onboarding,'complete-onboarding':complete_onboarding,'list-users':list_users,'set-profile':set_profile,'import-profile-json':import_profile_json,'import-cv':import_cv,'save-cv-variant':save_cv_variant,'list-templates':list_templates,'set-template':set_template,'generate-message':generate_message,'add-offer':add_offer,'add-source':add_source,'ingest-sources':ingest_sources,'rank-offers':rank_offers,'build-review-queue':build_review_queue,'review-queue':review_queue,'update-review':update_review,'tailor-cv':tailor_cv,'feedback':feedback,'assist-apply':assist_apply,'show-history':show_history,'reset-learning':reset_learning,'reset-user':reset_user,'backup-user-data':backup_user_data,'doctor':doctor,'status':status}[args.cmd](args)
 
 if __name__=='__main__': main()
