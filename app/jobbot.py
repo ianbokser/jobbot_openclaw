@@ -218,21 +218,38 @@ def extract_languages_tokens(text):
     return hits
 
 def parse_greenhouse_jobs(url, html):
-    links=re.findall(r'href=["\']([^"\']+/jobs/[^"\']+)["\']', html, re.I)
     out=[]
-    for link in links[:20]:
-        raw=link.rstrip('/').split('/')[-1].replace('-', ' ')
-        title=raw.title() or 'Greenhouse Job'
+    links=re.findall(r'href=["\']([^"\']+/jobs/[^"\']+)["\']', html, re.I)
+    for link in links[:30]:
+        slug=link.rstrip('/').split('/')[-1]
+        raw=slug.replace('-', ' ')
+        if re.fullmatch(r'[0-9a-fA-F-]{8,}', slug):
+            title='Greenhouse Job'
+        else:
+            title=raw.title() or 'Greenhouse Job'
         if link.startswith('/'): link='https://boards.greenhouse.io'+link
         out.append({'id':uuid.uuid4().hex[:10],'title':title.strip(),'company':'greenhouse','url':link,'description':'Imported from Greenhouse board','location':extract_location(raw),'remote':('remote' in raw.lower()),'salary':None,'languages':extract_languages_tokens(raw),'source':url,'created_at':now_iso()})
     return out
 
 def parse_lever_jobs(url, html):
-    links=re.findall(r'href=["\']([^"\']+lever.co/[^"\']+)["\']', html, re.I)
     out=[]
-    for link in links[:20]:
-        raw=link.rstrip('/').split('/')[-1].replace('-', ' ')
-        title=raw.title()
+    matches=re.findall(r'href=["\']([^"\']+lever.co/[^"\']+)["\'][^>]*>(.*?)<', html, re.I|re.S)
+    if matches:
+        for link, label in matches[:30]:
+            label=re.sub('<[^>]+>',' ',label)
+            label=re.sub(r'\s+',' ',label).strip()
+            slug=link.rstrip('/').split('/')[-1]
+            raw=slug.replace('-', ' ')
+            title=label if label and len(label) < 140 else raw.title()
+            if re.fullmatch(r'[0-9a-fA-F-]{8,}', slug) and not label:
+                title='Lever Job'
+            out.append({'id':uuid.uuid4().hex[:10],'title':title,'company':'lever','url':link,'description':'Imported from Lever board','location':extract_location(title+' '+raw),'remote':('remote' in (title+' '+raw).lower()),'salary':None,'languages':extract_languages_tokens(title+' '+raw),'source':url,'created_at':now_iso()})
+        return out
+    links=re.findall(r'href=["\']([^"\']+lever.co/[^"\']+)["\']', html, re.I)
+    for link in links[:30]:
+        slug=link.rstrip('/').split('/')[-1]
+        raw=slug.replace('-', ' ')
+        title='Lever Job' if re.fullmatch(r'[0-9a-fA-F-]{8,}', slug) else raw.title()
         out.append({'id':uuid.uuid4().hex[:10],'title':title,'company':'lever','url':link,'description':'Imported from Lever board','location':extract_location(raw),'remote':('remote' in raw.lower()),'salary':None,'languages':extract_languages_tokens(raw),'source':url,'created_at':now_iso()})
     return out
 
