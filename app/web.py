@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import os, urllib.parse, cgi, tempfile
+import os, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from html import escape
 from jobbot import ensure_user, get_profile, get_history_obj, score_offer, get_offers, get_review_queue, get_applications, user_dir, update_user_state, get_onboarding, prefill_profile_from_cv_text, cv_path
@@ -12,11 +12,7 @@ def authorized(path):
     return qs.get('token',[''])[0]==TOKEN
 
 def qp(path): return urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
-def parse_post(handler): return urllib.parse.parse_qs(handler.rfile.read(int(handler.headers.get('Content-Length','0') or 0)).decode('utf-8'))
-
-def parse_multipart(handler):
-    form = cgi.FieldStorage(fp=handler.rfile, headers=handler.headers, environ={'REQUEST_METHOD':'POST','CONTENT_TYPE':handler.headers.get('Content-Type')})
-    return form
+def parse_post(handler): return urllib.parse.parse_qs(handler.rfile.read(int(handler.headers.get('Content-Length','0') or 0)).decode('utf-8', errors='replace'))
 def render(body): return HTML.replace('{body}', body)
 def nav(user): return f'<div class="tabs"><a href="/?user={user}">Dashboard</a><a href="/setup?user={user}">Setup</a><a href="/offers?user={user}">Offers</a><a href="/queue?user={user}">Queue</a><a href="/outputs?user={user}">Outputs</a></div>'
 
@@ -95,23 +91,7 @@ class H(BaseHTTPRequestHandler):
             update_user_state(user, profile_json=profile, onboarding_json={'completed':True,'steps':['web_setup']})
             self.send_response(302); self.send_header('Location', f'/?user={user}'); self.end_headers(); return
         if self.path.startswith('/prefill-cv'):
-            ctype=self.headers.get('Content-Type','')
-            cv_text=''
-            if 'multipart/form-data' in ctype:
-                form=parse_multipart(self)
-                if 'cv_file' in form and getattr(form['cv_file'],'file',None):
-                    raw=form['cv_file'].file.read()
-                    try:
-                        cv_text=raw.decode('utf-8')
-                    except Exception:
-                        try:
-                            cv_text=raw.decode('latin-1')
-                        except Exception:
-                            cv_text=''
-                if not cv_text:
-                    cv_text=form.getfirst('cv_text','')
-            else:
-                data=parse_post(self); cv_text=data.get('cv_text',[''])[0]
+            data=parse_post(self); cv_text=data.get('cv_text',[''])[0]
             cv_path(user).write_text(cv_text, encoding='utf-8')
             result=prefill_profile_from_cv_text(cv_text, get_profile(user))
             update_user_state(user, profile_json=result['profile'], onboarding_json={'completed':False,'steps':['cv_prefill_done']})
