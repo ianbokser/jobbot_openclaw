@@ -189,10 +189,14 @@ def offer_exists(user_id, title, company, url): conn=db_conn(); row=conn.execute
 
 def is_low_quality_offer(offer):
     title=(offer.get('title') or '').strip()
+    url=(offer.get('url') or '').strip().lower()
     if not title: return True
     low=title.lower()
     if low in {'apply','lever job','greenhouse job'}: return True
+    if re.fullmatch(r'[0-9]+', title): return True
     if re.fullmatch(r'[0-9a-fA-F\- ]{8,}', title): return True
+    if 'jobs.lever.co/' in url and url.rstrip('/').count('/') <= 3: return True
+    if 'boards.greenhouse.io/' in url and '/jobs/' not in url: return True
     return False
 
 def add_offer_record(user_id, offer):
