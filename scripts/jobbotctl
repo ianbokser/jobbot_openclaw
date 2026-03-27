@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+SERVICE=jobbot-web
+case "${1:-}" in
+  start)
+    systemctl enable --now "$SERVICE"
+    ;;
+  restart)
+    systemctl restart "$SERVICE"
+    ;;
+  status)
+    systemctl status "$SERVICE" --no-pager
+    ;;
+  logs)
+    journalctl -u "$SERVICE" -n 100 --no-pager
+    ;;
+  *)
+    echo "Uso: $0 {start|restart|status|logs}"
+    exit 1
+    ;;
+esac
