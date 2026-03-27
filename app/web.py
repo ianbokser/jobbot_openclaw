@@ -2,9 +2,9 @@
 import os, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from html import escape
-from jobbot import ensure_user, get_profile, get_history_obj, score_offer, get_offers, get_review_queue, get_applications, user_dir, update_user_state, get_onboarding
+from jobbot import ensure_user, get_profile, get_history_obj, score_offer, get_offers, get_review_queue, get_applications, user_dir, update_user_state, get_onboarding, prefill_profile_from_cv_text, cv_path
 HOST=os.environ.get('JOBBOT_HOST','0.0.0.0'); PORT=int(os.environ.get('JOBBOT_PORT','8790')); TOKEN=os.environ.get('JOBBOT_WEB_TOKEN'); DEFAULT_USER=os.environ.get('JOBBOT_DEFAULT_USER','newuser')
-HTML='''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JobBot</title><style>:root{--bg:#0f172a;--card:#111827;--line:#1f2937;--text:#e5e7eb;--muted:#94a3b8;--accent:#3b82f6}*{box-sizing:border-box}body{font-family:Inter,system-ui,sans-serif;background:linear-gradient(180deg,#0b1220,#0f172a);color:var(--text);margin:0;padding:18px}h1,h2,h3{margin:0 0 8px}.card{background:rgba(17,24,39,.95);border:1px solid var(--line);border-radius:18px;padding:16px;margin:12px 0}.muted{color:var(--muted)}.pill{background:#1e293b;padding:4px 10px;border-radius:999px;font-size:12px;display:inline-block}.small{font-size:13px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.offer{padding:10px 0;border-top:1px solid #172033}.offer:first-child{border-top:0}.score{font-weight:700;color:#bfdbfe}.stat{font-size:28px;font-weight:800}.hero{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px}.tabs a{margin-right:10px;color:#93c5fd;text-decoration:none}.pre{white-space:pre-wrap;background:#0b1220;border:1px solid #22304a;border-radius:14px;padding:12px;font-size:13px;max-height:380px;overflow:auto}input,select{width:100%;padding:10px;margin:6px 0 12px;background:#0b1220;color:white;border:1px solid #334155;border-radius:10px}button{background:#3b82f6;color:white;border:0;padding:10px 14px;border-radius:12px}</style></head><body>{body}</body></html>'''
+HTML='''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JobBot</title><style>:root{--bg:#0f172a;--card:#111827;--line:#1f2937;--text:#e5e7eb;--muted:#94a3b8;--accent:#3b82f6}*{box-sizing:border-box}body{font-family:Inter,system-ui,sans-serif;background:linear-gradient(180deg,#0b1220,#0f172a);color:var(--text);margin:0;padding:18px}h1,h2,h3{margin:0 0 8px}.card{background:rgba(17,24,39,.95);border:1px solid var(--line);border-radius:18px;padding:16px;margin:12px 0}.muted{color:var(--muted)}.pill{background:#1e293b;padding:4px 10px;border-radius:999px;font-size:12px;display:inline-block}.small{font-size:13px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.offer{padding:10px 0;border-top:1px solid #172033}.offer:first-child{border-top:0}.score{font-weight:700;color:#bfdbfe}.stat{font-size:28px;font-weight:800}.hero{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px}.tabs a{margin-right:10px;color:#93c5fd;text-decoration:none}.pre{white-space:pre-wrap;background:#0b1220;border:1px solid #22304a;border-radius:14px;padding:12px;font-size:13px;max-height:380px;overflow:auto}input,select,textarea{width:100%;padding:10px;margin:6px 0 12px;background:#0b1220;color:white;border:1px solid #334155;border-radius:10px}button{background:#3b82f6;color:white;border:0;padding:10px 14px;border-radius:12px}</style></head><body>{body}</body></html>'''
 
 def authorized(path):
     if not TOKEN: return True
@@ -14,7 +14,6 @@ def authorized(path):
 def qp(path): return urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
 def parse_post(handler): return urllib.parse.parse_qs(handler.rfile.read(int(handler.headers.get('Content-Length','0') or 0)).decode('utf-8'))
 def render(body): return HTML.replace('{body}', body)
-
 def nav(user): return f'<div class="tabs"><a href="/?user={user}">Dashboard</a><a href="/setup?user={user}">Setup</a><a href="/offers?user={user}">Offers</a><a href="/queue?user={user}">Queue</a><a href="/outputs?user={user}">Outputs</a></div>'
 
 def read_generated(user, offer_id):
@@ -24,9 +23,10 @@ def read_generated(user, offer_id):
     return out
 
 def page_setup(user):
-    ensure_user(user); profile=get_profile(user); onboarding=get_onboarding(user)
+    ensure_user(user); profile=get_profile(user); onboarding=get_onboarding(user); existing_cv=cv_path(user).read_text(encoding='utf-8') if cv_path(user).exists() else ''
     body=f'''<div class="hero"><div><h1>Setup</h1><div class="muted">Usuario: <b>{escape(user)}</b></div></div>{nav(user)}</div>
-    <div class="card"><h2>Configura tu perfil</h2><form method="POST" action="/setup?user={escape(user)}">
+    <div class="card"><h2>1. Pega tu CV</h2><form method="POST" action="/prefill-cv?user={escape(user)}"><div class="small muted">CV en texto/markdown</div><textarea name="cv_text" rows="14">{escape(existing_cv)}</textarea><button type="submit">Autocompletar desde CV</button></form></div>
+    <div class="card"><h2>2. Revisa tu perfil</h2><form method="POST" action="/setup?user={escape(user)}">
     <div class="small muted">Nombre</div><input name="name" value="{escape(profile.get('name',''))}">
     <div class="small muted">Email</div><input name="email" value="{escape(profile.get('email',''))}">
     <div class="small muted">Roles objetivo (coma)</div><input name="roles" value="{escape(', '.join(profile.get('target_roles',[])))}">
@@ -41,7 +41,7 @@ def page_setup(user):
 def page_dashboard(user):
     ensure_user(user); profile=get_profile(user); offers=get_offers(user); queue=get_review_queue(user); history=get_history_obj(user)['events'][-12:]; apps=get_applications(user)[:12]; ranked=sorted([{**o, **score_offer(user,o)} for o in offers], key=lambda x:x['score'], reverse=True)[:12]
     if not profile.get('name') and not offers and not apps:
-        return render(f'<div class="hero"><div><h1>JobBot</h1><div class="muted">Usuario: <b>{escape(user)}</b></div></div>{nav(user)}</div><div class="card"><h2>Tu espacio está vacío</h2><div class="muted">Este proyecto está listo para que cualquier persona haga su setup sin heredar datos previos.</div><div style="margin-top:12px"><a href="/setup?user={escape(user)}"><button>Empezar setup</button></a></div></div>')
+        return render(f'<div class="hero"><div><h1>JobBot</h1><div class="muted">Usuario: <b>{escape(user)}</b></div></div>{nav(user)}</div><div class="card"><h2>Tu espacio está vacío</h2><div class="muted">Proyecto listo para empezar sin datos heredados.</div><div style="margin-top:12px"><a href="/setup?user={escape(user)}"><button>Empezar setup</button></a></div></div>')
     b=[f'<div class="hero"><div><h1>JobBot</h1><div class="muted">Usuario: <b>{escape(user)}</b></div></div>{nav(user)}</div>']
     b.append(f"<div class='card'><h2>{escape(profile.get('name') or '(sin nombre)')}</h2><div class='muted'>{escape(profile.get('email') or '')}</div><div class='small muted'>Roles: {escape(', '.join(profile.get('target_roles',[])) or '-')}</div><div class='small muted'>Skills: {escape(', '.join(profile.get('skills',[])) or '-')}</div></div>")
     b.append('<div class="grid">'); b.append(f"<div class='card'><div class='muted small'>Ofertas</div><div class='stat'>{len(offers)}</div></div>"); b.append(f"<div class='card'><div class='muted small'>Queue</div><div class='stat'>{len(queue)}</div></div>"); b.append(f"<div class='card'><div class='muted small'>Aplicaciones</div><div class='stat'>{len(apps)}</div></div>"); b.append('</div><div class="card"><h2>Top ofertas</h2>')
@@ -90,6 +90,12 @@ class H(BaseHTTPRequestHandler):
             profile['preferences']['remote']=data.get('remote',['true'])[0]=='true'
             update_user_state(user, profile_json=profile, onboarding_json={'completed':True,'steps':['web_setup']})
             self.send_response(302); self.send_header('Location', f'/?user={user}'); self.end_headers(); return
+        if self.path.startswith('/prefill-cv'):
+            data=parse_post(self); cv_text=data.get('cv_text',[''])[0]
+            cv_path(user).write_text(cv_text, encoding='utf-8')
+            result=prefill_profile_from_cv_text(cv_text, get_profile(user))
+            update_user_state(user, profile_json=result['profile'], onboarding_json={'completed':False,'steps':['cv_prefill_done']})
+            self.send_response(302); self.send_header('Location', f'/setup?user={user}'); self.end_headers(); return
         self.send_response(404); self.end_headers()
     def do_GET(self):
         if not authorized(self.path): self.send_response(401); self.end_headers(); self.wfile.write(b'unauthorized'); return
