@@ -81,6 +81,67 @@ def get_offers(user_id):
 def get_applications(user_id): conn=db_conn(); rows=conn.execute('SELECT * FROM applications WHERE user_id=? ORDER BY created_at DESC',(user_id,)).fetchall(); conn.close(); return [dict(r) for r in rows]
 def get_review_queue(user_id): conn=db_conn(); rows=conn.execute('SELECT * FROM review_queue WHERE user_id=? ORDER BY created_at DESC',(user_id,)).fetchall(); conn.close(); out=[]; [out.append({**dict(r), 'why':json.loads(dict(r).pop('why_json') or '[]')}) for r in rows]; return out
 
+
+
+def prefill_profile_from_cv_text(cv_text, existing=None):
+    existing = existing or DEFAULT_PROFILE.copy()
+    lines=[l.strip() for l in cv_text.splitlines() if l.strip()]
+    profile=json.loads(json.dumps(existing, ensure_ascii=False))
+    confidence={}
+    if lines and not profile.get('name'):
+        first=lines[0]
+        if len(first.split())<=5 and '@' not in first:
+            profile['name']=first
+            confidence['name']='medium'
+    m=re.search(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', cv_text)
+    if m and not profile.get('email'):
+        profile['email']=m.group(0)
+        confidence['email']='high'
+    skills_bank=['python','sql','docker','api','javascript','typescript','react','node','java','c#','aws','gcp','azure','linux','git','postgresql','mysql','django','flask','fastapi','pandas','excel','power bi']
+    found=[s for s in skills_bank if s.lower() in cv_text.lower()]
+    if found and not profile.get('skills'):
+        profile['skills']=sorted(set(found))
+        confidence['skills']='medium'
+    roles=[]
+    role_map=['backend','python developer','software developer','full stack','data analyst','data engineer','devops']
+    low=cv_text.lower()
+    for r in role_map:
+        key=r.replace(' developer','')
+        if key in low or r in low:
+            roles.append(r)
+    if roles and not profile.get('target_roles'):
+        profile['target_roles']=sorted(set(roles))
+        confidence['target_roles']='low'
+    langs=[]
+    for lang in ['español','spanish','inglés','ingles','english','portugués','portugues','portuguese']:
+        if lang in low: langs.append(lang)
+    if langs and not profile.get('languages'):
+        normalized=[]
+        for l in langs:
+            if l in ['español','spanish']: normalized.append('es')
+            elif l in ['inglés','ingles','english']: normalized.append('en')
+            elif l in ['portugués','portugues','portuguese']: normalized.append('pt')
+        profile['languages']=sorted(set(normalized))
+        confidence['languages']='medium'
+    for s in ['junior','semi senior','semisenior','senior','lead']:
+        if s in low and not profile.get('seniority'):
+            profile['seniority']=s
+            confidence['seniority']='low'
+            break
+    return {'profile': profile, 'confidence': confidence}
+
+def prefill_from_cv(args):
+    ensure_user(args.user)
+    src=Path(args.file)
+    src.exists() or fail('CV file not found')
+    cv_text=src.read_text(encoding='utf-8', errors='replace')
+    cv_path(args.user).write_text(cv_text, encoding='utf-8')
+    existing=get_profile(args.user)
+    result=prefill_profile_from_cv_text(cv_text, existing)
+    update_user_state(args.user, profile_json=result['profile'], onboarding_json={'completed':False,'steps':['cv_prefill_done']})
+    append_history(args.user,'prefill_from_cv',{'file':args.file,'confidence':result['confidence']})
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
 def set_profile(args):
     profile=get_profile(args.user)
     if args.name is not None: profile['name']=args.name
@@ -326,6 +387,7 @@ def main():
     p=sub.add_parser('set-profile'); p.add_argument('--user', required=True); p.add_argument('--name'); p.add_argument('--email'); p.add_argument('--roles', nargs='*'); p.add_argument('--skills', nargs='*'); p.add_argument('--seniority'); p.add_argument('--languages', nargs='*'); p.add_argument('--locations', nargs='*'); p.add_argument('--remote', choices=['true','false'])
     p=sub.add_parser('import-profile-json'); p.add_argument('--user', required=True); p.add_argument('--file', required=True)
     p=sub.add_parser('import-cv'); p.add_argument('--user', required=True); p.add_argument('--file', required=True)
+    p=sub.add_parser('prefill-from-cv'); p.add_argument('--user', required=True); p.add_argument('--file', required=True)
     p=sub.add_parser('save-cv-variant'); p.add_argument('--user', required=True); p.add_argument('--variant', required=True); p.add_argument('--file', required=True)
     p=sub.add_parser('list-templates'); p.add_argument('--user', required=True)
     p=sub.add_parser('set-template'); p.add_argument('--user', required=True); p.add_argument('--name', required=True); p.add_argument('--file'); p.add_argument('--content')
@@ -348,6 +410,6 @@ def main():
     p=sub.add_parser('backup-user-data'); p.add_argument('--user', required=True)
     p=sub.add_parser('doctor'); p.add_argument('--user', required=True)
     p=sub.add_parser('status'); p.add_argument('--user', required=True)
-    args=ap.parse_args(); {'init-app':init_app,'start-onboarding':start_onboarding,'complete-onboarding':complete_onboarding,'list-users':list_users,'set-profile':set_profile,'import-profile-json':import_profile_json,'import-cv':import_cv,'save-cv-variant':save_cv_variant,'list-templates':list_templates,'set-template':set_template,'generate-message':generate_message,'add-offer':add_offer,'add-source':add_source,'ingest-sources':ingest_sources,'rank-offers':rank_offers,'build-review-queue':build_review_queue,'review-queue':review_queue,'update-review':update_review,'tailor-cv':tailor_cv,'feedback':feedback,'assist-apply':assist_apply,'record-outcome':record_outcome,'learning-report':learning_report,'show-history':show_history,'reset-learning':reset_learning,'reset-user':reset_user,'backup-user-data':backup_user_data,'doctor':doctor,'status':status}[args.cmd](args)
+    args=ap.parse_args(); {'init-app':init_app,'start-onboarding':start_onboarding,'complete-onboarding':complete_onboarding,'list-users':list_users,'prefill-from-cv':prefill_from_cv,'set-profile':set_profile,'import-profile-json':import_profile_json,'import-cv':import_cv,'save-cv-variant':save_cv_variant,'list-templates':list_templates,'set-template':set_template,'generate-message':generate_message,'add-offer':add_offer,'add-source':add_source,'ingest-sources':ingest_sources,'rank-offers':rank_offers,'build-review-queue':build_review_queue,'review-queue':review_queue,'update-review':update_review,'tailor-cv':tailor_cv,'feedback':feedback,'assist-apply':assist_apply,'record-outcome':record_outcome,'learning-report':learning_report,'show-history':show_history,'reset-learning':reset_learning,'reset-user':reset_user,'backup-user-data':backup_user_data,'doctor':doctor,'status':status}[args.cmd](args)
 
 if __name__=='__main__': main()
