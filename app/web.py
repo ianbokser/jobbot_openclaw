@@ -34,7 +34,7 @@ def page_dashboard(user):
     b.append('</div><div class="card"><h2>Historial</h2>')
     for e in history: b.append(f"<div class='offer'><b>{e['type']}</b><div class='small muted'>{e['ts']}</div></div>")
     b.append('</div>')
-    return HTML.format(body=''.join(b))
+    return HTML.replace('{body}', ''.join(b))
 
 def page_offers(user):
     offers=sorted([{**o, **score_offer(user,o)} for o in get_offers(user)], key=lambda x:x['score'], reverse=True)
@@ -42,7 +42,7 @@ def page_offers(user):
     b.append('<div class="card"><h2>Todas las ofertas</h2>')
     for o in offers: b.append(f"<div class='offer'><a href='/offer?user={user}&offer_id={o['id']}'><b>{o['title']}</b></a> · {o['company']} <span class='pill'>{o['score']}</span><div class='small muted'>{' · '.join(o['why'])}</div></div>")
     b.append('</div>')
-    return HTML.format(body=''.join(b))
+    return HTML.replace('{body}', ''.join(b))
 
 def page_offer_detail(user, offer_id):
     offer=next((o for o in get_offers(user) if o['id']==offer_id), None)
@@ -56,21 +56,21 @@ def page_offer_detail(user, offer_id):
     if outputs:
         for name, content in outputs:
             b.append(f"<div class='card'><h2>{name}</h2><div class='pre'>{content}</div></div>")
-    return HTML.format(body=''.join(b))
+    return HTML.replace('{body}', ''.join(b))
 
 def page_queue(user):
     queue=get_review_queue(user)
     b=[f'<div class="hero"><div><h1>Queue</h1><div class="muted">{user}</div></div><div class="tabs"><a href="/?user={user}">Dashboard</a><a href="/offers?user={user}">Offers</a><a href="/outputs?user={user}">Outputs</a></div></div><div class="card"><h2>Cola de revisión</h2>']
     for q in queue: b.append(f"<div class='offer'><a href='/offer?user={user}&offer_id={q['offer_id']}'><b>{q['title']}</b></a><div class='small muted'>{q['company']} · {q['state']} · {q['score']}</div></div>")
     b.append('</div>')
-    return HTML.format(body=''.join(b))
+    return HTML.replace('{body}', ''.join(b))
 
 def page_outputs(user):
     files=sorted(user_dir(user).glob('*.md'))
     b=[f'<div class="hero"><div><h1>Outputs</h1><div class="muted">{user}</div></div><div class="tabs"><a href="/?user={user}">Dashboard</a><a href="/offers?user={user}">Offers</a><a href="/queue?user={user}">Queue</a></div></div><div class="card"><h2>Archivos generados</h2>']
     for f in files[:50]: b.append(f"<div class='offer'><b>{f.name}</b><div class='small muted'>{f}</div></div>")
     b.append('</div>')
-    return HTML.format(body=''.join(b))
+    return HTML.replace('{body}', ''.join(b))
 
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
